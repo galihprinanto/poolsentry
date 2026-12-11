@@ -1,72 +1,129 @@
-"""CoinGecko Onchain API client — thin wrapper with retry & demo fallback."""
+"""CoinGecko Onchain API client — thin wrapper with retry & demo fallback.
+Adapter pattern: (1) CoinGecko Pro/Analyst -> (2) GeckoTerminal public -> (3) Demo data."""
 
 import json
 import time
-import urllib.error
-import urllib.request
+import os
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Optional, Union
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .config import CONFIG
+
+
+def _extract_numeric(value: Any, default: float = 0.0, key: str = "h24") -> float:
+    """Safely extract a numeric value from various API response formats.
+    
+    Handles:
+    - dict with timeframe keys (e.g., {"h24": "12345", "h6": "1000"})
+    - string numbers (e.g., "12345.67")
+    - int/float numbers
+    - None or missing values
+    
+    For dicts, prefers the `key` (default "h24" for 24h volume), falls back to first numeric value.
+    """
+    if value is None:
+        return default
+    
+    if isinstance(value, (int, float)):
+        return float(value)
+    
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    
+    if isinstance(value, dict):
+        # Prefer the requested key (usually "h24" for 24h)
+        if key in value:
+            return _extract_numeric(value[key], default)
+        # Fall back to common timeframe keys
+        for k in ("h24", "h6", "h1", "m30", "m15", "m5"):
+            if k in value:
+                return _extract_numeric(value[k], default)
+        # Fall back to first numeric value in dict
+        for v in value.values():
+            extracted = _extract_numeric(v, default)
+            if extracted != default:
+                return extracted
+        return default
+    
+    return default
+
+
+def normalize_pool_attributes(attr: dict) -> dict:
+    """Normalize pool attributes from live API responses to consistent numeric types.
+    
+    Converts dict-formatted numeric fields (volume_usd, price_change_percentage, etc.)
+    to plain float values using 24h timeframe as default.
+    """
+    if not isinstance(attr, dict):
+        return attr
+    
+    normalized = dict(attr)
+    
+    # volume_usd: dict -> float (24h)
+    if "volume_usd" in normalized:
+        normalized["volume_usd"] = _extract_numeric(normalized["volume_usd"], key="h24")
+    
+    # price_change_percentage: dict -> float (24h absolute value for scoring)
+    if "price_change_percentage" in normalized:
+        pcp = normalized["price_change_percentage"]
+        if isinstance(pcp, dict):
+            # For scoring we want absolute 24h change
+            normalized["price_change_percentage"] = abs(_extract_numeric(pcp, key="h24"))
+    
+    # liquidity_usd / reserve_in_usd: ensure float
+    for field in ("liquidity_usd", "reserve_in_usd", "fdv_usd", "market_cap_usd", 
+                  "base_token_price_usd", "quote_token_price_usd"):
+        if field in normalized:
+            normalized[field] = _extract_numeric(normalized[field])
+    
+    return normalized
 
 
 @dataclass
 class ApiResponse:
     """Normalized API response."""
     data: Any
-    source: str  # "live" or "demo"
+    source: str  # "live_pro", "live_geckoterminal", "demo"
     status_code: int
     error: Optional[str] = None
 
 
-class CoinGeckoClient:
-    """Client for CoinGecko Onchain (Pro/Demo) API."""
+class BaseClient:
+    """Base HTTP client with retry/backoff."""
 
-    def __init__(self, config=None):
-        self.config = config or CONFIG
-        self._session_headers = {}
-
-    def _base_url(self) -> str:
-        if self.config.demo_mode:
-            return self.config.demo_api_base
-        return self.config.api_base
-
-    def _headers(self) -> dict:
-        headers = {
-            "Accept": "application/json",
-            "User-Agent": "PoolSentry/0.1 (+https://github.com/long-tail/poolsentry)",
-        }
-        if self.config.demo_mode:
-            demo_key = os.getenv("CG_DEMO_API_KEY", "").strip()
-            if demo_key:
-                headers["x-cg-demo-api-key"] = demo_key
-        else:
-            if self.config.api_key:
-                headers["x-cg-pro-api-key"] = self.config.api_key
-        return headers
+    def __init__(self, base_url: str, headers: dict, timeout: int = 30):
+        self.base_url = base_url.rstrip("/")
+        self.headers = headers
+        self.timeout = timeout
 
     def _request(self, path: str, params: Optional[dict] = None) -> ApiResponse:
         """Make HTTP GET request with retry/backoff."""
-        base = self._base_url()
-        url = f"{base}{path}"
+        url = f"{self.base_url}{path}"
         if params:
             query = urllib.parse.urlencode(params)
             url = f"{url}?{query}"
 
-        headers = self._headers()
-        req = urllib.request.Request(url, headers=headers)
+        req = urllib.request.Request(url, headers=self.headers)
 
         max_retries = 3
         backoff = 1.0
+        source = getattr(self, "source_label", "unknown")
 
         for attempt in range(max_retries):
             try:
-                with urllib.request.urlopen(req, timeout=15) as resp:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     body = resp.read().decode("utf-8")
                     data = json.loads(body) if body else {}
                     return ApiResponse(
                         data=data,
-                        source="live",
+                        source=source,
                         status_code=resp.status,
                     )
             except urllib.error.HTTPError as e:
@@ -78,20 +135,20 @@ class CoinGeckoClient:
                         continue
                     return ApiResponse(
                         data=None,
-                        source="live",
+                        source=source,
                         status_code=e.code,
                         error=f"Rate limited: {body}",
                     )
                 if e.code == 401:
                     return ApiResponse(
                         data=None,
-                        source="live",
+                        source=source,
                         status_code=e.code,
                         error="Unauthorized: check API key",
                     )
                 return ApiResponse(
                     data=None,
-                    source="live",
+                    source=source,
                     status_code=e.code,
                     error=f"HTTP {e.code}: {body}",
                 )
@@ -102,24 +159,60 @@ class CoinGeckoClient:
                     continue
                 return ApiResponse(
                     data=None,
-                    source="live",
+                    source=source,
                     status_code=0,
                     error=f"Network error: {e.reason}",
                 )
             except json.JSONDecodeError as e:
                 return ApiResponse(
                     data=None,
-                    source="live",
+                    source=source,
                     status_code=0,
                     error=f"Invalid JSON: {e}",
+                )
+            except Exception as e:
+                # IncompleteRead or other HTTP-level errors from truncated responses
+                if attempt < max_retries - 1:
+                    time.sleep(backoff)
+                    backoff *= 2
+                    continue
+                return ApiResponse(
+                    data=None,
+                    source=source,
+                    status_code=0,
+                    error=f"Connection error: {e}",
                 )
 
         return ApiResponse(
             data=None,
-            source="live",
+            source=source,
             status_code=0,
             error="Max retries exceeded",
         )
+
+
+class CoinGeckoClient(BaseClient):
+    """Client for CoinGecko Onchain (Pro/Demo) API."""
+
+    source_label = "live_pro"
+
+    def __init__(self, config=None):
+        self.config = config or CONFIG
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "PoolSentry/0.1 (+https://github.com/long-tail/poolsentry)",
+            "Connection": "close",
+        }
+        if self.config.demo_mode:
+            demo_key = os.getenv("CG_DEMO_API_KEY", "").strip()
+            if demo_key:
+                headers["x-cg-demo-api-key"] = demo_key
+        else:
+            if self.config.api_key:
+                headers["x-cg-pro-api-key"] = self.config.api_key
+        # If Pro API times out or returns error, PoolSentryClient already falls through to GT.
+        # Ensure timeout is short to trigger fallthrough.
+        super().__init__(self.config.api_base, headers, timeout=10)
 
     # ---- Public API methods ----
 
@@ -213,6 +306,158 @@ class CoinGeckoClient:
         if include_pnl_details:
             params["include_pnl_details"] = "true"
         return self._request(path, params)
+
+
+class GeckoTerminalClient(BaseClient):
+    """Client for GeckoTerminal public API (no key required)."""
+
+    source_label = "live_geckoterminal"
+
+    def __init__(self, config=None):
+        self.config = config or CONFIG
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "PoolSentry/0.1 (+https://github.com/long-tail/poolsentry)",
+            "Connection": "close",
+        }
+        super().__init__(self.config.geckoterminal_api_base, headers)
+
+    # ---- Public API methods (GeckoTerminal API v2) ----
+
+    def list_trending_pools(
+        self,
+        network: Optional[str] = None,
+        page: int = 1,
+        include: str = "base_token,quote_token,dex",
+    ) -> ApiResponse:
+        """GET /networks/{network}/trending_pools"""
+        net = network or self.config.network
+        path = f"/networks/{net}/trending_pools"
+        params = {
+            "page": page,
+            "include": include,
+        }
+        return self._request(path, params)
+
+    def list_new_pools(
+        self,
+        network: Optional[str] = None,
+        page: int = 1,
+        include: str = "base_token,quote_token,dex",
+    ) -> ApiResponse:
+        """GET /networks/{network}/new_pools"""
+        net = network or self.config.network
+        path = f"/networks/{net}/new_pools"
+        params = {
+            "page": page,
+            "include": include,
+        }
+        return self._request(path, params)
+
+    def get_pool_detail(
+        self,
+        pool_address: str,
+        network: Optional[str] = None,
+        include: str = "base_token,quote_token,dex",
+    ) -> ApiResponse:
+        """GET /networks/{network}/pools/{address}"""
+        net = network or self.config.network
+        path = f"/networks/{net}/pools/{pool_address}"
+        params = {"include": include}
+        return self._request(path, params)
+
+    def get_token_info(
+        self,
+        token_address: str,
+        network: Optional[str] = None,
+    ) -> ApiResponse:
+        """GET /networks/{network}/tokens/{address}"""
+        net = network or self.config.network
+        path = f"/networks/{net}/tokens/{token_address}"
+        return self._request(path)
+
+
+class PoolSentryClient:
+    """Adapter client: tries CoinGecko Pro -> GeckoTerminal -> Demo."""
+
+    def __init__(self, config=None):
+        self.config = config or CONFIG
+        self.cg_client = CoinGeckoClient(config)
+        self.gt_client = GeckoTerminalClient(config)
+
+    def _try_cg(self, method_name: str, *args, **kwargs) -> Optional[ApiResponse]:
+        """Try CoinGecko Pro API if key is available."""
+        if self.config.api_key and not self.config.demo_mode:
+            method = getattr(self.cg_client, method_name, None)
+            if method:
+                result = method(*args, **kwargs)
+                if result.status_code == 200 and result.data:
+                    # Normalize attributes
+                    if "data" in result.data:
+                        data = result.data["data"]
+                        if isinstance(data, list):
+                            for item in data:
+                                if "attributes" in item:
+                                    item["attributes"] = normalize_pool_attributes(item["attributes"])
+                        elif isinstance(data, dict) and "attributes" in data:
+                            data["attributes"] = normalize_pool_attributes(data["attributes"])
+                    return result
+                # If error (401, 429, network), fall through to fallback
+        return None
+
+    def _try_gt(self, method_name: str, *args, **kwargs) -> Optional[ApiResponse]:
+        """Try GeckoTerminal public API."""
+        if self.config.demo_mode:
+            return None
+        method = getattr(self.gt_client, method_name, None)
+        if method:
+            result = method(*args, **kwargs)
+            if result.status_code == 200 and result.data:
+                # Normalize attributes
+                if "data" in result.data:
+                    data = result.data["data"]
+                    if isinstance(data, list):
+                        for item in data:
+                            if "attributes" in item:
+                                item["attributes"] = normalize_pool_attributes(item["attributes"])
+                    elif isinstance(data, dict) and "attributes" in data:
+                        data["attributes"] = normalize_pool_attributes(data["attributes"])
+                return result
+        return None
+
+    def _try_demo(self, method_name: str, *args, **kwargs) -> ApiResponse:
+        """Fall back to demo data."""
+        demo_method = f"fetch_demo_{method_name}"
+        if demo_method in globals():
+            return globals()[demo_method](*args, **kwargs)
+        return ApiResponse(data=None, source="demo", status_code=501, error="Demo not implemented")
+
+    def list_trending_pools(self, **kwargs) -> ApiResponse:
+        return self._try_cg("list_trending_pools", **kwargs) \
+            or self._try_gt("list_trending_pools", **kwargs) \
+            or self._try_demo("pools", **kwargs)
+
+    def list_new_pools(self, **kwargs) -> ApiResponse:
+        return self._try_cg("list_new_pools", **kwargs) \
+            or self._try_gt("list_new_pools", **kwargs) \
+            or self._try_demo("pools", **kwargs)
+
+    def get_pool_detail(self, pool_address: str, **kwargs) -> ApiResponse:
+        return self._try_cg("get_pool_detail", pool_address, **kwargs) \
+            or self._try_gt("get_pool_detail", pool_address, **kwargs) \
+            or self._try_demo("pool_detail", pool_address)
+
+    def get_pool_token_info(self, pool_address: str, **kwargs) -> ApiResponse:
+        return self._try_cg("get_pool_token_info", pool_address, **kwargs) \
+            or self._try_demo("pool_info", pool_address)
+
+    def get_token_info(self, token_address: str, **kwargs) -> ApiResponse:
+        return self._try_cg("get_token_info", token_address, **kwargs) \
+            or self._try_gt("get_token_info", token_address, **kwargs) \
+            or self._try_demo("pool_info", token_address)
+
+    def get_top_holders(self, token_address: str, **kwargs) -> ApiResponse:
+        return self._try_cg("get_top_holders", token_address, **kwargs)
 
 
 # ---- Demo data (clearly labeled) ----
@@ -602,6 +847,6 @@ def fetch_demo_pool_info(pool_address: str) -> ApiResponse:
     return ApiResponse(data=None, source="demo", status_code=404, error="Demo pool info not found")
 
 
-# Import urllib.parse at module level
-import urllib.parse
-import os
+# Backward compatibility
+def fetch_demo_pools_trending() -> ApiResponse:
+    return fetch_demo_pools("trending")

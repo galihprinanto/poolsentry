@@ -17,15 +17,21 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .config import CONFIG
-from .client import (
-    CoinGeckoClient,
-    fetch_demo_pools,
-    fetch_demo_pool_detail,
-    fetch_demo_pool_info,
-)
+from .client import PoolSentryClient
 from .scoring import ScoringEngine
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "web", "static")
+
+SOURCE_LABELS = {
+    "live_pro": "CoinGecko Pro API (live)",
+    "live_geckoterminal": "GeckoTerminal public API (live)",
+    "demo": "DEMO DATA",
+}
+
+
+def source_label(source: str) -> str:
+    """Get human-readable source label."""
+    return SOURCE_LABELS.get(source, source)
 
 
 def _safe_float(v, default=0.0):
@@ -60,18 +66,16 @@ def _read_log(limit: int = 100):
 
 
 def _api_pools(source: str):
-    client = CoinGeckoClient()
-    if CONFIG.demo_mode:
-        resp = fetch_demo_pools(source=source)
+    client = PoolSentryClient()
+    if source == "trending":
+        resp = client.list_trending_pools()
     else:
-        if source == "trending":
-            resp = client.list_trending_pools()
-        else:
-            resp = client.list_new_pools()
+        resp = client.list_new_pools()
 
     out = {
         "source": resp.source,
-        "data_by": "CoinGecko (Onchain API, GeckoTerminal data)",
+        "source_label": source_label(resp.source),
+        "data_by": source_label(resp.source),
         "network": CONFIG.network,
         "pools": [],
     }
@@ -90,15 +94,11 @@ def _api_pools(source: str):
 
 
 def _api_pool(address: str):
-    client = CoinGeckoClient()
-    if CONFIG.demo_mode:
-        pool_resp = fetch_demo_pool_detail(address)
-        info_resp = fetch_demo_pool_info(address)
-    else:
-        pool_resp = client.get_pool_detail(address, include_volume_breakdown=True)
-        info_resp = client.get_pool_token_info(address)
+    client = PoolSentryClient()
+    pool_resp = client.get_pool_detail(address)
+    info_resp = client.get_pool_token_info(address)
 
-    out = {"source": pool_resp.source, "data_by": "CoinGecko (Onchain API)"}
+    out = {"source": pool_resp.source, "data_by": source_label(pool_resp.source)}
     if pool_resp.error:
         out["error"] = pool_resp.error
         return out
@@ -160,10 +160,12 @@ class PoolSentryHandler(BaseHTTPRequestHandler):
         elif url.path == "/healthz":
             self._send_json({"ok": True})
         elif url.path == "/api/health":
+            src = "CoinGecko Pro API (live)" if (CONFIG.api_key and not CONFIG.demo_mode) else \
+                  ("GeckoTerminal public API (live)" if not CONFIG.demo_mode else "DEMO DATA")
             self._send_json({
                 "mode": "demo" if CONFIG.demo_mode else "live",
                 "network": CONFIG.network,
-                "data_by": "CoinGecko (Onchain API)",
+                "data_by": src,
                 "demo_label_required": CONFIG.demo_mode,
             })
         elif url.path == "/api/pools":

@@ -14,6 +14,8 @@ class Config:
     demo_mode: bool = False
     api_base: str = "https://pro-api.coingecko.com/api/v3"
     demo_api_base: str = "https://api.coingecko.com/api/v3"
+    # GeckoTerminal public API (CoinGecko product, no key required)
+    geckoterminal_api_base: str = "https://api.geckoterminal.com/api/v2"
 
     # Network
     network: str = "solana"
@@ -60,18 +62,16 @@ def load_config() -> Config:
     api_key = os.getenv("COINGECKO_API_KEY", "").strip()
     demo_mode = os.getenv("POOLSENTRY_DEMO", "").lower() in ("1", "true", "yes")
 
-    # If no API key, force demo mode
-    if not api_key:
-        demo_mode = True
-
     api_base = os.getenv("CG_API_BASE", "").strip()
     demo_api_base = os.getenv("CG_DEMO_API_BASE", "").strip()
+    geckoterminal_api_base = os.getenv("GT_API_BASE", "").strip()
 
     return Config(
         api_key=api_key,
         demo_mode=demo_mode,
         api_base=api_base or Config.api_base,
         demo_api_base=demo_api_base or Config.demo_api_base,
+        geckoterminal_api_base=geckoterminal_api_base or Config.geckoterminal_api_base,
     )
 
 

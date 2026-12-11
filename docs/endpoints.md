@@ -28,12 +28,13 @@
 > **Network ID untuk Solana = `solana`** (terlihat pada default `network`
 > di endpoint pool/token info & tabel supported networks).
 
-## 1. Endpoint terverifikasi
+## 1. Endpoint CoinGecko Pro/Onchain terverifikasi
 
 Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 `https://api.coingecko.com/api/v3` (Demo). Semua metode `GET`.
 
 ### 1.1 Trending pools by network  *(intake utama: trending)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/trending_pools` |
@@ -43,6 +44,7 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 | Sumber | https://docs.coingecko.com/reference/trending-pools-network |
 
 ### 1.2 New pools by network  *(intake utama: new pools)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/new_pools` |
@@ -56,6 +58,7 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 > `/onchain/networks/trending_pools` — https://docs.coingecko.com/reference/trending-pools-list
 
 ### 1.3 Pool detail by address  *(detail pool: reserves, volume, breakdown)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/pools/{address}` |
@@ -64,6 +67,7 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 | Sumber | https://docs.coingecko.com/reference/pool-address |
 
 ### 1.4 Pool tokens info by pool address  *(metadata token + security: GT score, mint/freeze, holders, socials)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/pools/{pool_address}/info` |
@@ -73,6 +77,7 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 | Sumber | https://docs.coingecko.com/reference/pool-token-info-contract-address |
 
 ### 1.5 Token info by token address  *(metadata + security token tunggal)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/tokens/{address}/info` |
@@ -82,6 +87,7 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 | Sumber | https://docs.coingecko.com/reference/token-info-contract-address |
 
 ### 1.6 Top token holders by token address  *(konsentrasi holder — hanya Analyst+)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/tokens/{address}/top_holders` |
@@ -92,6 +98,7 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 | Sumber | https://docs.coingecko.com/reference/top-token-holders-token-address |
 
 ### 1.7 (pendukung) Historical holders chart  *(Analyst+)*
+
 | Field | Nilai |
 |-------|-------|
 | Path | `/onchain/networks/{network}/tokens/{token_address}/holders_chart` |
@@ -99,7 +106,48 @@ Semua di bawah ber-basis `https://pro-api.coingecko.com/api/v3` (Pro) atau
 | Plan | Analyst+ |
 | Sumber | https://docs.coingecko.com/reference/token-holders-chart-token-address (via onchain-holders-overview) |
 
-## 2. Field yang akan dipakai scoring (dari response terverifikasi)
+## 2. GeckoTerminal Public API (Fallback — No Key Required)
+
+Base URL: `https://api.geckoterminal.com/api/v2`
+
+Dokumentasi: https://docs.geckoterminal.com/
+
+### 2.1 Trending pools by network
+
+| Field | Nilai |
+|-------|-------|
+| Path | `/networks/{network}/trending_pools` |
+| Contoh Solana | `GET /networks/solana/trending_pools` |
+| Param penting | `page` (default 1); `include` (`base_token`,`quote_token`,`dex`) |
+| Sumber | https://docs.geckoterminal.com/reference/trendingpoolsnetwork |
+
+### 2.2 New pools by network
+
+| Field | Nilai |
+|-------|-------|
+| Path | `/networks/{network}/new_pools` |
+| Contoh Solana | `GET /networks/solana/new_pools` |
+| Param penting | `page` (default 1); `include` (`base_token`,`quote_token`,`dex`) |
+| Sumber | https://docs.geckoterminal.com/reference/newpoolsnetwork |
+
+### 2.3 Pool detail by address
+
+| Field | Nilai |
+|-------|-------|
+| Path | `/networks/{network}/pools/{address}` |
+| Contoh Solana | `GET /networks/solana/pools/{address}` |
+| Param penting | `include` (`base_token`,`quote_token`,`dex`) |
+| Sumber | https://docs.geckoterminal.com/reference/pooladdress |
+
+### 2.4 Token info by token address
+
+| Field | Nilai |
+|-------|-------|
+| Path | `/networks/{network}/tokens/{address}` |
+| Contoh Solana | `GET /networks/solana/tokens/{address}` |
+| Sumber | https://docs.geckoterminal.com/reference/tokenaddress |
+
+## 3. Field yang akan dipakai scoring (dari response terverifikasi)
 
 Dari `attributes` list trending/new pools (skema di docs):
 `address`, `name`, `pool_created_at`, `fdv_usd`, `market_cap_usd`,
@@ -111,7 +159,7 @@ Dari pool info / token info: `gt_score`, `gt_score_details`,
 `mint_authority`, `freeze_authority`, distribusi `holders`, socials/websites.
 Dari top_holders: `holders[].{rank,address,label,amount,percentage}`.
 
-## 3. TODO-verify (belum terverifikasi di sini — cek sebelum stage 2)
+## 4. TODO-verify (belum terverifikasi di sini — cek sebelum stage 2)
 
 | # | Item | Mengapa | Tindakan saat stage 2 |
 |---|------|---------|----------------------|
@@ -122,6 +170,7 @@ Dari top_holders: `holders[].{rank,address,label,amount,percentage}`.
 | T5 | Bentuk **distribusi `holders`** di token/pool info (field: top-10 %, total holder count) | docs menyebut "holders data (Beta)" tapi skema field belum diambil utuh | catat dari response info berkey |
 | T6 | Nilai pasti **enum `duration`** & default `include` per endpoint | sebagian enum terbaca (`5m,1h,6h,24h`), verifikasi kelengkapannya | konfirmasi saat uji berkey |
 | T7 | Rate-limit **fallback** bila key habis: apa error shape / backoff | error 401 terverifikasi; shape error 429 belum diuji | uji empiris, atur `client.py` backoff |
+| T8 | GeckoTerminal response field mapping (likuiditas, volume, pool age) | skema response GT perlu dikonfirmasi soal nama field | uji GET ke `/networks/solana/trending_pools`, catat field |
 
 > Catatan: baris `TODO-verify` bukan "dilarang dipakai" — artinya **belum bisa
 > dikonfirmasi hanya dari docs tanpa key**. Semua baris §1 **sudah** terverifikasi

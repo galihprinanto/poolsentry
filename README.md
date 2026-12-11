@@ -20,12 +20,12 @@ tiap endpoint JSON, dan di tabel decision log.
 
 > Data contoh **tidak pernah** disajikan sebagai data live. Ini aturan
 > utama agar tidak ada fabrikasi. Saat mode live, label demo tidak muncul
-> dan data berasal langsung dari CoinGecko Onchain API.
+> dan data berasal langsung dari API live.
 
 Untuk menyetel mode:
 
 ```bash
-# Live mode (key asli dari .env)
+# Live mode via CoinGecko Pro (key asli dari .env / env)
 export COINGECKO_API_KEY=***
 
 # Paksa demo mode meskipun ada key (untuk testing/demonstrasi)
@@ -63,6 +63,7 @@ Fitur UI:
 - **Decision log** (append-only, JSONL lokal).
 - Atribusi **"Data by CoinGecko"** di footer.
 - Banner **DEMO DATA** mencolok bila mode demo aktif.
+- Badge **source pill** di toolbar: "CoinGecko Pro API (live)" / "GeckoTerminal public API (live)" / "DEMO DATA".
 
 ### 3. CLI
 
@@ -84,7 +85,7 @@ python3 -m poolsentry.cli log --limit 10
 ```
 
 CLI menampilkan banner mode (termasuk `[!] MODE: DEMO (Using Mock Data)`)
-dan label sumber `live`/`demo` di tiap output.
+dan label sumber `CoinGecko Pro API (live)` / `GeckoTerminal public API (live)` / `DEMO DATA` di tiap output.
 
 ### 4. Menyiapkan key (opsional)
 
@@ -97,26 +98,49 @@ export $(grep -v '^#' .env | xargs)   # atau sumber manual
 `COINGECKO_API_KEY` dibaca langsung dari environment; **tidak pernah**
 disimpan di kode, commit, atau dikirim keluar. `.env` masuk `.gitignore`.
 
+Key Analyst disimpan **hanya** di `~/.coingecko/analyst-key` (mode 600).
+Untuk uji:
+```bash
+export COINGECKO_API_KEY="$(cat ~/.coingecko/analyst-key)"
+```
+
 ---
 
-## Arsitektur
+## Arsitektur Adapter Sumber Data (Urutan Prioritas)
+
+```
+1. CoinGecko Pro/Analyst API (live)  ← utama jika COINGECKO_API_KEY ada
+         ↓ fallback (401, 429, network error, atau key tidak diset)
+2. GeckoTerminal public API (live)   ← cadangan tanpa key (produk CoinGecko)
+         ↓ fallback (error atau tidak tersedia)
+3. DEMO DATA (lokal, berlabel)       ← hanya untuk test offline / gagal total
+```
+
+**Label kejujuran (wajib, fabrikasi = gugur):**
+- UI, CLI, decision log, API JSON, README melabeli sumber apa adanya:
+  - `"CoinGecko Pro API (live)"`
+  - `"GeckoTerminal public API (live)"`
+  - `"DEMO DATA"`
+- Jangan mengaku data GeckoTerminal sebagai CoinGecko Pro; jangan mengaku demo sebagai live.
+
+Struktur:
 
 ```
 poolsentry/
 ├── poolsentry/
 │   ├── __init__.py
-│   ├── config.py      # Konfigurasi: base URL, header, threshold & bobot skor
-│   ├── client.py      # Client CoinGecko Onchain API (urllib) + data demo berlabel
-│   ├── scoring.py     # Rules engine murni (tanpa I/O): skor 0-100 + verdict
-│   ├── cli.py         # CLI: scout / memo / log
-│   ├── web.py         # Server web stdlib (http.server) + endpoint JSON /api/*
+│   ├── config.py              # Konfigurasi: base URL, header, threshold & bobot skor
+│   ├── client.py              # Adapter: CoinGeckoClient + GeckoTerminalClient + PoolSentryClient
+│   ├── scoring.py             # Rules engine murni (tanpa I/O): skor 0-100 + verdict
+│   ├── cli.py                 # CLI: scout / memo / log
+│   ├── web.py                 # Server web stdlib (http.server) + endpoint JSON /api/*
 │   └── web/static/
-│       └── index.html # Dashboard single-file (vanilla JS, fetch /api)
+│       └── index.html         # Dashboard single-file (vanilla JS, fetch /api)
 ├── tests/
 │   └── test_scoring.py
-├── logs/              # decision log JSONL (git-ignored)
-├── out/               # output scratch (git-ignored)
-├── docs/              # plan.md + endpoints.md (stage 1)
+├── logs/                      # decision log JSONL (git-ignored)
+├── out/                       # output scratch (git-ignored)
+├── docs/                      # plan.md + endpoints.md (stage 1)
 ├── .env.example
 ├── .gitignore
 └── README.md
@@ -127,7 +151,7 @@ poolsentry/
 pip, tanpa node_modules: mudah di-deploy, deterministik, dan audit-friendly.
 
 Alur data:
-`client` → `ApiResponse(data, source="live"|"demo", error)` →
+`PoolSentryClient` → `ApiResponse(data, source="live_pro"|"live_geckoterminal"|"demo", error)` →
 `scoring.evaluate(pool, token_info)` → `ScoreResult(score, verdict, flags,
 breakdown, reasons)` → log JSONL + (UI/CLI) render.
 
@@ -154,7 +178,25 @@ Semua request adalah **GET read-only** — tidak ada endpoint tulis, tidak
 ada webhook, tidak ada order. Client memakai retry + backoff sederhana
 (demam 429) dan tidak pernah memblokir lebih dari beberapa detik.
 Tren "Data by CoinGecko" dicantumkan di UI footer, CLI, dan JSON API
-(`"data_by": "CoinGecko (Onchain API, GeckoTerminal data)"`).
+(`"data_by": "CoinGecko Pro API (live)"` / `"GeckoTerminal public API (live)"` / `"DEMO DATA"`).
+
+---
+
+## How GeckoTerminal API is used (fallback)
+
+GeckoTerminal (produk CoinGecko) menyediakan **public API tanpa key** di
+`https://api.geckoterminal.com/api/v2` — digunakan sebagai cadangan
+bila CoinGecko Pro key tidak tersedia atau error.
+
+| Keperluan | Endpoint |
+|-----------|----------|
+| Trending pools Solana | `GET /networks/solana/trending_pools` |
+| New pools Solana | `GET /networks/solana/new_pools` |
+| Detail pool | `GET /networks/solana/pools/{address}` |
+| Info token | `GET /networks/solana/tokens/{address}` |
+
+Dokumentasi publik: https://docs.geckoterminal.com/ (endpoint terverifikasi
+dan dicatat di `docs/endpoints.md`).
 
 ---
 
@@ -184,6 +226,7 @@ tidak ada wallet, tidak ada signing, tidak ada transaksi.
 Skor risiko 0–100 (makin besar makin berisiko).
 
 ### Hard red-flags → langsung BLOCK
+
 | Flag | Kriteria |
 |------|----------|
 | Mint authority aktif | `mint_authority != "no"` |
@@ -192,6 +235,7 @@ Skor risiko 0–100 (makin besar makin berisiko).
 | Konsentrasi holder ekstrem | top-10 non-LP > 60% |
 
 ### Skor tertimbang (bobot total 100)
+
 | Faktor | Bobot | Penalti tinggi bila |
 |--------|-------|---------------------|
 | Likuiditas (reserves USD) | 25 | < $1k |
@@ -204,6 +248,7 @@ Skor risiko 0–100 (makin besar makin berisiko).
 | Kelengkapan metadata | 5 | tanpa Twitter & tanpa website |
 
 ### Ambang verdict
+
 | Verdict | Skor |
 |---------|------|
 | **GO** | 0 – 33 |
@@ -219,7 +264,7 @@ ringkas (untuk CLI & decision log).
 
 Append-only JSONL di `logs/decisions.jsonl` (masuk `.gitignore`). Setiap
 baris: `timestamp` (ISO UTC), `pool_id`, `pool_name`, `score`, `verdict`,
-`reasons` (ringkas), `source` (`live`|`demo`). Tidak pernah ditulis ulang
+`reasons` (ringkas), `source` (`live_pro`|`live_geckoterminal`|`demo`). Tidak pernah ditulis ulang
 atau dihapus — hanya ditambahkan.
 
 ---
@@ -233,8 +278,12 @@ atau dihapus — hanya ditambahkan.
 - Git lokal saja — tidak push, tidak repo remote.
 - `.env`, `__pycache__/`, `node_modules/`, dan file log tidak masuk commit.
 
+---
+
 ## Status
+
 - [x] Stage 1 — rencana + riset endpoint (`docs/`)
 - [x] Stage 2 — scaffold: client, scoring, CLI, web UI, decision log, tests, README
-- [ ] Stage 3 — lapis agen LLM (narasi due-diligence di atas evidence bundle)
-- [ ] Stage 4 — polish demo (ringkasan, grafik, export)
+- [x] Stage 3 — adapter CoinGecko Pro → GeckoTerminal → DEMO DATA + label kejujuran
+- [ ] Stage 4 — lapis agen LLM (narasi due-diligence di atas evidence bundle)
+- [ ] Stage 5 — polish demo (ringkasan, grafik, export, video)

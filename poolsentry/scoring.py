@@ -115,7 +115,12 @@ class ScoringEngine:
         risk_score += (vol_score * self.config.w_vol_to_liq) / 100
 
         # D. Volatility (Weight 10)
-        price_change = abs(float(attr.get("price_change_percentage", {}).get("h24", 0)))
+        pcp = attr.get("price_change_percentage", {})
+        if isinstance(pcp, dict):
+            price_change = abs(float(pcp.get("h24", 0)))
+        else:
+            price_change = abs(float(pcp))
+            
         volat_score = 0
         if price_change > self.config.price_change_red_pct:
             volat_score = 100

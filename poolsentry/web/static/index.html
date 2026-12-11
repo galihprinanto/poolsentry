@@ -77,6 +77,9 @@
   .muted { color: var(--muted); }
   .hidden { display: none; }
   .pill { background: var(--panel2); border: 1px solid var(--border); border-radius: 20px; padding: 1px 8px; font-size: 11px; margin-left: 8px; color: var(--muted); }
+  .pill.live-pro { color: var(--green); border-color: var(--green); }
+  .pill.live-gt { color: var(--accent); border-color: var(--accent); }
+  .pill.demo { color: var(--demo); border-color: var(--demo); }
 </style>
 </head>
 <body>
@@ -146,6 +149,18 @@ const $ = (id) => document.getElementById(id);
 const verdictClass = { GO: "b-go", CAUTION: "b-caution", BLOCK: "b-block" };
 const scoreColor = (s) => s < 34 ? "var(--green)" : (s < 70 ? "var(--yellow)" : "var(--red)");
 
+const SOURCE_LABELS = {
+  "live_pro": "CoinGecko Pro API (live)",
+  "live_geckoterminal": "GeckoTerminal public API (live)",
+  "demo": "DEMO DATA",
+};
+
+const SOURCE_PILL_CLASS = {
+  "live_pro": "live-pro",
+  "live_geckoterminal": "live-gt",
+  "demo": "demo",
+};
+
 function fmtUsd(v) {
   if (v == null || isNaN(v)) return "—";
   if (v >= 1e9) return "$" + (v / 1e9).toFixed(2) + "B";
@@ -181,8 +196,12 @@ async function loadPools(source) {
   tb.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
   try {
     const data = await (await fetch("/api/pools?source=" + source)).json();
-    $("source-pill").textContent = "source: " + (data.source || "?") +
-      (data.source === "demo" ? " (DEMO DATA)" : "");
+    const srcKey = data.source || "unknown";
+    const srcLabel = SOURCE_LABELS[srcKey] || srcKey;
+    const pillClass = SOURCE_PILL_CLASS[srcKey] || "";
+    const pillEl = $("source-pill");
+    pillEl.textContent = "source: " + srcLabel;
+    pillEl.className = "pill " + pillClass;
     if (data.error) {
       tb.innerHTML = '<tr><td colspan="7" class="flag">API error: ' + data.error + '</td></tr>';
       return;
@@ -223,12 +242,14 @@ async function openMemo(address) {
       return '<div><dt>' + k + '</dt><dd>' + label + ' <span class="muted">— ' +
         JSON.stringify(v.value !== undefined ? v.value : v) + '</span></dd></div>';
     }).join("");
+    const srcKey = d.source || "unknown";
+    const srcLabel = SOURCE_LABELS[srcKey] || srcKey;
     body.innerHTML =
       '<div class="kv">' +
       '<dt>Pool</dt><dd>' + (p.name || "Unknown") + '</dd>' +
       '<dt>Address</dt><dd class="mono">' + (p.address || "") + '</dd>' +
       '<dt>Verdict</dt><dd><span class="badge ' + verdictClass[d.verdict] + '">' + d.verdict + '</span> <span class="muted">score ' + d.score + '/100</span></dd>' +
-      '<dt>Source</dt><dd>' + d.source + (d.source === "demo" ? ' <span class="flag">(DEMO DATA)</span>' : '') + '</dd>' +
+      '<dt>Source</dt><dd>' + srcLabel + (srcKey === "demo" ? ' <span class="flag">(DEMO DATA)</span>' : '') + '</dd>' +
       '<dt>Data</dt><dd>' + (d.data_by || "") + '</dd>' +
       '<dt>Token</dt><dd>' + (ts.name || "?") + ' (' + (ts.symbol || "?") + ') · GT score: ' + (ts.gt_score != null ? ts.gt_score : "—") + '</dd>' +
       '<dt>Mint authority</dt><dd>' + (ts.mint_authority || "unknown") + '</dd>' +
@@ -253,14 +274,16 @@ async function loadLog() {
       tb.innerHTML = '<tr><td colspan="6" class="muted">No entries yet.</td></tr>';
       return;
     }
-    tb.innerHTML = d.entries.map((e) =>
-      '<tr><td class="mono">' + String(e.timestamp || "").replace("T", " ").slice(0, 19) + '</td>' +
-      '<td>' + (e.pool_name || e.pool_id || "?") + '</td>' +
-      '<td class="num">' + e.score + '</td>' +
-      '<td><span class="badge ' + verdictClass[e.verdict] + '">' + e.verdict + '</span></td>' +
-      '<td class="muted">' + ((e.reasons || []).join("; ") || "") + '</td>' +
-      '<td>' + (e.source === "demo" ? 'DEMO DATA' : e.source) + '</td></tr>'
-    ).join("");
+    tb.innerHTML = d.entries.map((e) => {
+      const srcKey = e.source || "unknown";
+      const srcLabel = SOURCE_LABELS[srcKey] || srcKey;
+      return '<tr><td class="mono">' + String(e.timestamp || "").replace("T", " ").slice(0, 19) + '</td>' +
+        '<td>' + (e.pool_name || e.pool_id || "?") + '</td>' +
+        '<td class="num">' + e.score + '</td>' +
+        '<td><span class="badge ' + verdictClass[e.verdict] + '">' + e.verdict + '</span></td>' +
+        '<td class="muted">' + ((e.reasons || []).join("; ") || "") + '</td>' +
+        '<td>' + srcLabel + '</td></tr>';
+    }).join("");
   } catch (e) { /* keep placeholder */ }
 }
 
