@@ -1,0 +1,31 @@
+# ---- Secrets / environment (JANGAN pernah commit key asli) ----
+.env
+.env.*
+!.env.example
+
+# ---- Python ----
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# ---- Node (jaga-jaga bila nanti ada scaffolding JS) ----
+node_modules/
+*.node
+
+# ---- Data lokal, log, output scratch ----
+data/
+logs/
+*.log
+out/
+*.tmp
+*.dump
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
