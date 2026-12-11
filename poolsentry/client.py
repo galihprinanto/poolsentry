@@ -3,13 +3,12 @@ Adapter pattern: (1) CoinGecko Pro/Analyst -> (2) GeckoTerminal public -> (3) De
 
 import json
 import time
+import urllib.error
+import urllib.request
+import urllib.parse
 import os
 from dataclasses import dataclass
 from typing import Any, Optional, Union
-
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from .config import CONFIG
 
@@ -96,8 +95,8 @@ class ApiResponse:
 
 
 class BaseClient:
-    """Base HTTP client with retry/backoff."""
-
+    """Base HTTP client with retry/backoff using requests."""
+    
     def __init__(self, base_url: str, headers: dict, timeout: int = 30):
         self.base_url = base_url.rstrip("/")
         self.headers = headers
@@ -109,7 +108,6 @@ class BaseClient:
         if params:
             query = urllib.parse.urlencode(params)
             url = f"{url}?{query}"
-
         req = urllib.request.Request(url, headers=self.headers)
 
         max_retries = 3
