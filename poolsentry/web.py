@@ -44,6 +44,12 @@ def _safe_float(v, default=0.0):
 def _pool_to_public(pool: dict) -> dict:
     """Normalize one pool record for the UI."""
     attr = pool.get("attributes", {})
+    # Handle both dict (raw API) and float (normalized) for price_change_percentage
+    pcp = attr.get("price_change_percentage", {})
+    if isinstance(pcp, dict):
+        price_change_h24 = _safe_float(pcp.get("h24"))
+    else:
+        price_change_h24 = _safe_float(pcp)
     return {
         "id": pool.get("id"),
         "address": attr.get("address"),
@@ -53,7 +59,7 @@ def _pool_to_public(pool: dict) -> dict:
         "market_cap_usd": _safe_float(attr.get("market_cap_usd")),
         "liquidity_usd": _safe_float(attr.get("reserve_in_usd", attr.get("liquidity_usd"))),
         "volume_usd": _safe_float(attr.get("volume_usd")),
-        "price_change_h24": _safe_float(attr.get("price_change_percentage", {}).get("h24")),
+        "price_change_h24": price_change_h24,
     }
 
 
