@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoolSentry — Solana Pool Due Diligence</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #121826;
+    --panel2: #1a2233;
+    --border: #243049;
+    --text: #dce3f0;
+    --muted: #8b96ad;
+    --green: #2ecc71;
+    --yellow: #f1c40f;
+    --red: #e74c3c;
+    --accent: #4da3ff;
+    --demo: #ff5c5c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 22px; border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: 0.5px; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .badge {
+    display: inline-block; padding: 2px 9px; border-radius: 12px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.4px;
+  }
+  .b-go { background: rgba(46,204,113,0.15); color: var(--green); border: 1px solid var(--green); }
+  .b-caution { background: rgba(241,196,15,0.15); color: var(--yellow); border: 1px solid var(--yellow); }
+  .b-block { background: rgba(231,76,60,0.15); color: var(--red); border: 1px solid var(--red); }
+  #demo-banner {
+    display: none;
+    background: repeating-linear-gradient(45deg, rgba(231,76,60,0.12), rgba(231,76,60,0.12) 12px, rgba(231,76,60,0.03) 12px, rgba(231,76,60,0.03) 24px);
+    border-bottom: 1px solid var(--demo);
+    color: var(--demo); font-weight: 700; text-align: center;
+    padding: 8px; font-size: 13px; letter-spacing: 0.6px;
+  }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 22px 60px; }
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; margin: 14px 0; flex-wrap: wrap;
+  }
+  .toolbar button {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px;
+  }
+  .toolbar button.active { border-color: var(--accent); color: var(--accent); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; margin-bottom: 18px;
+  }
+  .panel h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  td { padding: 9px 10px; border-bottom: 1px solid rgba(36,48,73,0.5); }
+  tr.pool-row { cursor: pointer; }
+  tr.pool-row:hover td { background: var(--panel2); }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .score-bar { display: inline-block; width: 52px; height: 6px; background: var(--panel2); border-radius: 3px; vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .score-bar i { display: block; height: 100%; }
+  .footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 26px; }
+  .footer a { color: var(--accent); text-decoration: none; }
+  .kv { display: grid; grid-template-columns: 220px 1fr; gap: 4px 14px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  .flag { color: var(--red); font-weight: 600; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .hidden { display: none; }
+  .pill { background: var(--panel2); border: 1px solid var(--border); border-radius: 20px; padding: 1px 8px; font-size: 11px; margin-left: 8px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<div id="demo-banner">⚠ DEMO DATA — sample data only, not live market data ⚠</div>
+
+<header>
+  <div>
+    <h1>PoolSentry <span class="sub">Solana pool due-diligence agent</span></h1>
+    <div class="sub">Long Tail Hackathon · CoinGecko × Superteam · AI Agents track</div>
+  </div>
+</header>
+
+<main>
+  <div class="toolbar">
+    <button id="btn-trending" class="active" onclick="loadPools('trending')">Trending pools</button>
+    <button id="btn-new" onclick="loadPools('new')">New pools</button>
+    <span class="pill" id="network-pill">network: solana</span>
+    <span class="pill" id="source-pill">source: …</span>
+  </div>
+
+  <div class="panel">
+    <h2>Pools monitored</h2>
+    <table id="pools-table">
+      <thead>
+        <tr>
+          <th>Pool</th>
+          <th class="num">Liquidity (USD)</th>
+          <th class="num">Volume 24h (USD)</th>
+          <th class="num">Age</th>
+          <th class="num">Δ 24h</th>
+          <th class="num">Score</th>
+          <th>Verdict</th>
+        </tr>
+      </thead>
+      <tbody id="pools-tbody">
+        <tr><td colspan="7" class="muted">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel hidden" id="memo-panel">
+    <h2>Due-diligence memo</h2>
+    <div id="memo-body"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Decision log <span class="pill">append-only · local</span></h2>
+    <table>
+      <thead>
+        <tr><th>Time (UTC)</th><th>Pool</th><th class="num">Score</th><th>Verdict</th><th>Notes</th><th>Source</th></tr>
+      </thead>
+      <tbody id="log-tbody">
+        <tr><td colspan="6" class="muted">No entries yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="footer">
+    Data by <a href="https://docs.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>
+    (Onchain API — GeckoTerminal pool & token data) · PoolSentry is read-only: no trading, no wallets, no signing.
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const verdictClass = { GO: "b-go", CAUTION: "b-caution", BLOCK: "b-block" };
+const scoreColor = (s) => s < 34 ? "var(--green)" : (s < 70 ? "var(--yellow)" : "var(--red)");
+
+function fmtUsd(v) {
+  if (v == null || isNaN(v)) return "—";
+  if (v >= 1e9) return "$" + (v / 1e9).toFixed(2) + "B";
+  if (v >= 1e6) return "$" + (v / 1e6).toFixed(2) + "M";
+  if (v >= 1e3) return "$" + (v / 1e3).toFixed(1) + "K";
+  return "$" + v.toFixed(0);
+}
+
+function ageHours(iso) {
+  if (!iso) return "—";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (isNaN(ms) || ms < 0) return "—";
+  const h = ms / 36e5;
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + "m";
+  if (h < 48) return h.toFixed(1) + "h";
+  return Math.round(h / 24) + "d";
+}
+
+async function init() {
+  try {
+    const h = await (await fetch("/api/health")).json();
+    if (h.mode === "demo") $("demo-banner").style.display = "block";
+    $("network-pill").textContent = "network: " + h.network;
+  } catch (e) {}
+  loadPools("trending");
+  loadLog();
+}
+
+async function loadPools(source) {
+  $("btn-trending").classList.toggle("active", source === "trending");
+  $("btn-new").classList.toggle("active", source === "new");
+  const tb = $("pools-tbody");
+  tb.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+  try {
+    const data = await (await fetch("/api/pools?source=" + source)).json();
+    $("source-pill").textContent = "source: " + (data.source || "?") +
+      (data.source === "demo" ? " (DEMO DATA)" : "");
+    if (data.error) {
+      tb.innerHTML = '<tr><td colspan="7" class="flag">API error: ' + data.error + '</td></tr>';
+      return;
+    }
+    if (!data.pools || !data.pools.length) {
+      tb.innerHTML = '<tr><td colspan="7" class="muted">No pools returned.</td></tr>';
+      return;
+    }
+    tb.innerHTML = data.pools.map((p) =>
+      '<tr class="pool-row" onclick="openMemo(\'' + p.address + '\')">' +
+      '<td><strong>' + (p.name || "Unknown") + '</strong><br><span class="mono muted">' + String(p.address || "").slice(0, 12) + "…</span></td>" +
+      '<td class="num">' + fmtUsd(p.liquidity_usd) + '</td>' +
+      '<td class="num">' + fmtUsd(p.volume_usd) + '</td>' +
+      '<td class="num">' + ageHours(p.created_at) + '</td>' +
+      '<td class="num">' + (p.price_change_h24 != null ? p.price_change_h24.toFixed(1) + "%" : "—") + '</td>' +
+      '<td class="num"><span class="score-bar"><i style="width:' + p.score + '%;background:' + scoreColor(p.score) + '"></i></span>' + p.score + '</td>' +
+      '<td><span class="badge ' + verdictClass[p.verdict] + '">' + p.verdict + '</span></td>' +
+      '</tr>'
+    ).join("");
+  } catch (e) {
+    tb.innerHTML = '<tr><td colspan="7" class="flag">Failed to load pools: ' + e + '</td></tr>';
+  }
+}
+
+async function openMemo(address) {
+  const panel = $("memo-panel");
+  const body = $("memo-body");
+  panel.classList.remove("hidden");
+  body.innerHTML = '<p class="muted">Loading memo…</p>';
+  window.scrollTo({ top: panel.offsetTop - 10, behavior: "smooth" });
+  try {
+    const d = await (await fetch("/api/pools/" + address)).json();
+    if (d.error) { body.innerHTML = '<p class="flag">Error: ' + d.error + '</p>'; return; }
+    const p = d.pool || {};
+    const ts = d.token_security || {};
+    const rows = Object.entries(d.breakdown || {}).map(([k, v]) => {
+      const label = v.score >= 67 ? '<span class="flag">HIGH</span>' : (v.score >= 34 ? '<span class="muted" style="color:var(--yellow)">MED</span>' : '<span style="color:var(--green)">LOW</span>');
+      return '<div><dt>' + k + '</dt><dd>' + label + ' <span class="muted">— ' +
+        JSON.stringify(v.value !== undefined ? v.value : v) + '</span></dd></div>';
+    }).join("");
+    body.innerHTML =
+      '<div class="kv">' +
+      '<dt>Pool</dt><dd>' + (p.name || "Unknown") + '</dd>' +
+      '<dt>Address</dt><dd class="mono">' + (p.address || "") + '</dd>' +
+      '<dt>Verdict</dt><dd><span class="badge ' + verdictClass[d.verdict] + '">' + d.verdict + '</span> <span class="muted">score ' + d.score + '/100</span></dd>' +
+      '<dt>Source</dt><dd>' + d.source + (d.source === "demo" ? ' <span class="flag">(DEMO DATA)</span>' : '') + '</dd>' +
+      '<dt>Data</dt><dd>' + (d.data_by || "") + '</dd>' +
+      '<dt>Token</dt><dd>' + (ts.name || "?") + ' (' + (ts.symbol || "?") + ') · GT score: ' + (ts.gt_score != null ? ts.gt_score : "—") + '</dd>' +
+      '<dt>Mint authority</dt><dd>' + (ts.mint_authority || "unknown") + '</dd>' +
+      '<dt>Freeze authority</dt><dd>' + (ts.freeze_authority || "unknown") + '</dd>' +
+      '<dt>Top-10 holders</dt><dd>' + (ts.holders_top10_pct != null ? ts.holders_top10_pct + "%" : "—") + '</dd>' +
+      '</div>' +
+      (d.flags && d.flags.length ? '<p class="flag">Flags: ' + d.flags.join(', ') + '</p>' : '') +
+      '<h2 style="margin-top:14px">Risk factor breakdown</h2>' +
+      '<dl class="kv">' + rows + '</dl>' +
+      (d.reasons && d.reasons.length ? '<h2 style="margin-top:14px">Reasons</h2><ul>' + d.reasons.map(r => '<li>' + r + '</li>').join("") + '</ul>' : '') +
+      '<p class="muted">Data by CoinGecko (Onchain API). PoolSentry is read-only — no trading, no wallets, no signing.</p>';
+  } catch (e) {
+    body.innerHTML = '<p class="flag">Failed to load memo: ' + e + '</p>';
+  }
+}
+
+async function loadLog() {
+  const tb = $("log-tbody");
+  try {
+    const d = await (await fetch("/api/log")).json();
+    if (!d.entries || !d.entries.length) {
+      tb.innerHTML = '<tr><td colspan="6" class="muted">No entries yet.</td></tr>';
+      return;
+    }
+    tb.innerHTML = d.entries.map((e) =>
+      '<tr><td class="mono">' + String(e.timestamp || "").replace("T", " ").slice(0, 19) + '</td>' +
+      '<td>' + (e.pool_name || e.pool_id || "?") + '</td>' +
+      '<td class="num">' + e.score + '</td>' +
+      '<td><span class="badge ' + verdictClass[e.verdict] + '">' + e.verdict + '</span></td>' +
+      '<td class="muted">' + ((e.reasons || []).join("; ") || "") + '</td>' +
+      '<td>' + (e.source === "demo" ? 'DEMO DATA' : e.source) + '</td></tr>'
+    ).join("");
+  } catch (e) { /* keep placeholder */ }
+}
+
+init();
+</script>
+</body>
+</html>
