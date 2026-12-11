@@ -1,42 +1,41 @@
 """CoinGecko Onchain API client — thin wrapper with retry & demo fallback.
-Adapter pattern: (1) CoinGecko Pro/Analyst -> (2) GeckoTerminal public -> (3) Demo data."""
+Adapter pattern: (1) CoinGecko Pro/Analyst -> (2) GeckoTerminal public -> (3) Demo data.
+"""
 
 import json
-import http.client
 import time
-import urllib.error
-import urllib.request
-import urllib.parse
 import os
 from dataclasses import dataclass
-from typing import Any, Optional, Union
+from typing import Any, Optional
+
+import requests
 
 from .config import CONFIG
 
 
 def _extract_numeric(value: Any, default: float = 0.0, key: str = "h24") -> float:
     """Safely extract a numeric value from various API response formats.
-    
+
     Handles:
     - dict with timeframe keys (e.g., {"h24": "12345", "h6": "1000"})
     - string numbers (e.g., "12345.67")
     - int/float numbers
     - None or missing values
-    
+
     For dicts, prefers the `key` (default "h24" for 24h volume), falls back to first numeric value.
     """
     if value is None:
         return default
-    
+
     if isinstance(value, (int, float)):
         return float(value)
-    
+
     if isinstance(value, str):
         try:
             return float(value)
         except ValueError:
             return default
-    
+
     if isinstance(value, dict):
         # Prefer the requested key (usually "h24" for 24h)
         if key in value:
@@ -51,38 +50,38 @@ def _extract_numeric(value: Any, default: float = 0.0, key: str = "h24") -> floa
             if extracted != default:
                 return extracted
         return default
-    
+
     return default
 
 
 def normalize_pool_attributes(attr: dict) -> dict:
     """Normalize pool attributes from live API responses to consistent numeric types.
-    
+
     Converts dict-formatted numeric fields (volume_usd, price_change_percentage, etc.)
     to plain float values using 24h timeframe as default.
     """
     if not isinstance(attr, dict):
         return attr
-    
+
     normalized = dict(attr)
-    
+
     # volume_usd: dict -> float (24h)
     if "volume_usd" in normalized:
         normalized["volume_usd"] = _extract_numeric(normalized["volume_usd"], key="h24")
-    
+
     # price_change_percentage: dict -> float (24h absolute value for scoring)
     if "price_change_percentage" in normalized:
         pcp = normalized["price_change_percentage"]
         if isinstance(pcp, dict):
             # For scoring we want absolute 24h change
             normalized["price_change_percentage"] = abs(_extract_numeric(pcp, key="h24"))
-    
+
     # liquidity_usd / reserve_in_usd: ensure float
-    for field in ("liquidity_usd", "reserve_in_usd", "fdv_usd", "market_cap_usd", 
+    for field in ("liquidity_usd", "reserve_in_usd", "fdv_usd", "market_cap_usd",
                   "base_token_price_usd", "quote_token_price_usd"):
         if field in normalized:
             normalized[field] = _extract_numeric(normalized[field])
-    
+
     return normalized
 
 
@@ -96,53 +95,37 @@ class ApiResponse:
 
 
 class BaseClient:
-    """Base HTTP client with retry/backoff using urllib.request (stdlib)."""
-    
+    """Base HTTP client with retry/backoff using requests."""
+
     def __init__(self, base_url: str, headers: dict, timeout: int = 30):
         self.base_url = base_url.rstrip("/")
         self.headers = headers
         self.timeout = timeout
+        self.session = requests.Session()
+        self.session.headers.update(headers)
 
     def _request(self, path: str, params: Optional[dict] = None) -> ApiResponse:
         """Make HTTP GET request with retry/backoff."""
         url = f"{self.base_url}{path}"
-        if params:
-            query = urllib.parse.urlencode(params)
-            url = f"{url}?{query}"
-        req = urllib.request.Request(url, headers=self.headers)
+        source = getattr(self, "source_label", "unknown")
 
         max_retries = 3
         backoff = 1.0
-        source = getattr(self, "source_label", "unknown")
 
         for attempt in range(max_retries):
             try:
-                # Use a request to handle potentially truncated responses robustly
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    # Read in chunks to avoid IncompleteRead
-                    chunks = []
-                    while True:
-                        chunk = resp.read(8192)
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                    body = b"".join(chunks).decode("utf-8")
-                    data = json.loads(body) if body else {}
-                    return ApiResponse(
-                        data=data,
-                        source=source,
-                        status_code=resp.status,
-                    )
-            except urllib.error.HTTPError as e:
-                # Read body robustly (e.fp.read() can also raise IncompleteRead)
-                chunks = []
-                while True:
-                    chunk = e.fp.read(8192) if e.fp else b""
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                body = b"".join(chunks).decode("utf-8") if chunks else ""
-                if e.code == 429:  # Rate limited
+                resp = self.session.get(url, params=params, timeout=self.timeout)
+                resp.raise_for_status()
+                data = resp.json() if resp.content else {}
+                return ApiResponse(
+                    data=data,
+                    source=source,
+                    status_code=resp.status_code,
+                )
+            except requests.exceptions.HTTPError as e:
+                # Read error body if available
+                body = e.response.text if e.response is not None else ""
+                if e.response is not None and e.response.status_code == 429:  # Rate limited
                     if attempt < max_retries - 1:
                         time.sleep(backoff)
                         backoff *= 2
@@ -150,23 +133,23 @@ class BaseClient:
                     return ApiResponse(
                         data=None,
                         source=source,
-                        status_code=e.code,
+                        status_code=e.response.status_code,
                         error=f"Rate limited: {body}",
                     )
-                if e.code == 401:
+                if e.response is not None and e.response.status_code == 401:
                     return ApiResponse(
                         data=None,
                         source=source,
-                        status_code=e.code,
+                        status_code=e.response.status_code,
                         error="Unauthorized: check API key",
                     )
                 return ApiResponse(
                     data=None,
                     source=source,
-                    status_code=e.code,
-                    error=f"HTTP {e.code}: {body}",
+                    status_code=e.response.status_code if e.response is not None else 0,
+                    error=f"HTTP {e.response.status_code if e.response is not None else 'N/A'}: {body}",
                 )
-            except urllib.error.URLError as e:
+            except requests.exceptions.Timeout:
                 if attempt < max_retries - 1:
                     time.sleep(backoff)
                     backoff *= 2
@@ -175,7 +158,18 @@ class BaseClient:
                     data=None,
                     source=source,
                     status_code=0,
-                    error=f"Network error: {e.reason}",
+                    error="Request timeout",
+                )
+            except requests.exceptions.ConnectionError as e:
+                if attempt < max_retries - 1:
+                    time.sleep(backoff)
+                    backoff *= 2
+                    continue
+                return ApiResponse(
+                    data=None,
+                    source=source,
+                    status_code=0,
+                    error=f"Connection error: {e}",
                 )
             except json.JSONDecodeError as e:
                 return ApiResponse(
@@ -184,22 +178,7 @@ class BaseClient:
                     status_code=0,
                     error=f"Invalid JSON: {e}",
                 )
-            except http.client.IncompleteRead as e:
-                # Partial bytes read; retry a few times in case server resumes
-                if attempt < max_retries - 1:
-                    time.sleep(backoff)
-                    backoff *= 2
-                    continue
-                # After retries, recover whatever partial body we have
-                body = getattr(e, "partial", b"").decode("utf-8", errors="replace") if e.partial else ""
-                return ApiResponse(
-                    data=None if not body else json.loads(body) if body else {},
-                    source=source,
-                    status_code=0,
-                    error=f"Connection error: IncompleteRead (partial {len(e.partial) if e.partial else 0} bytes, {e.expected if hasattr(e, 'expected') else '?'} expected)",
-                )
             except Exception as e:
-                # Other unexpected errors
                 if attempt < max_retries - 1:
                     time.sleep(backoff)
                     backoff *= 2

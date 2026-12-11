@@ -146,9 +146,11 @@ poolsentry/
 └── README.md
 ```
 
-**Stack: Python 3 stdlib only** — `urllib.request` (HTTP), `json`,
-`argparse`, `dataclasses`, `datetime`, `http.server`. Tanpa dependensi
-pip, tanpa node_modules: mudah di-deploy, deterministik, dan audit-friendly.
+**Stack: Python 3 + `requests`** — HTTP via `requests` (robust streaming,
+gzip handling, connection reuse), `json`, `argparse`, `dataclasses`,
+`datetime`, `http.server`. Minimal dependency (`requests>=2.31.0` in
+`requirements.txt`), no `node_modules`: mudah di-deploy, deterministik,
+dan audit-friendly.
 
 Alur data:
 `PoolSentryClient` → `ApiResponse(data, source="live_pro"|"live_geckoterminal"|"demo", error)` →

@@ -1,6 +1,5 @@
 """Unit tests for PoolSentry client — robust HTTP reading & source labels."""
 
-import http.client
 import json
 import unittest
 from unittest.mock import patch, MagicMock
@@ -32,6 +31,7 @@ class TestReadBodyRobust(unittest.TestCase):
         # Simulate: first read(8192) raises IncompleteRead with partial valid JSON
         # then we recover
         partial = b'{"key": "value"}'
+        import http.client
         exc = http.client.IncompleteRead(partial, 4096)
         # After max_retries, we recover partial
         body = getattr(exc, "partial", b"").decode("utf-8", errors="replace") if exc.partial else ""
@@ -40,81 +40,79 @@ class TestReadBodyRobust(unittest.TestCase):
         self.assertEqual(data, {"key": "value"})
 
 
-class TestRequestIncompleteReadRecovery(unittest.TestCase):
-    """Test _request handles IncompleteRead gracefully and recovers data."""
+class TestRequestHandling(unittest.TestCase):
+    """Test _request handles various scenarios with requests library."""
 
-    @patch("poolsentry.client.urllib.request.urlopen")
-    def test_request_incomplete_read_then_partial_valid_json(self, mock_urlopen):
-        """When urlopen's resp.read() raises IncompleteRead, _request recovers partial valid JSON.
-
-        This simulates the GeckoTerminal scenario: server sends Connection: close
-        mid-response, urllib raises IncompleteRead. With the new chunked read loop,
-        we recover the partial bytes that arrived.
-        """
-        # Create a mock response whose read() raises IncompleteRead on first call,
-        # but our chunked loop catches it and falls back to e.partial recovery.
-        # Actually the chunked loop catches IncompleteRead internally via try/except.
-        # We'll test that path: set read to raise IncompleteRead first time,
-        # but our loop catches it.
-
-        # Build a mock response where read() behavior is controlled
-        # The simplest: make read() raise IncompleteRead, our except handler catches.
+    @patch("poolsentry.client.requests.Session.get")
+    def test_request_success(self, mock_get):
+        """Successful request returns parsed JSON."""
         mock_resp = MagicMock()
-        # On first read, raise IncompleteRead; on subsequent calls return b''
-        # But our chunked loop has try/except IncompleteRead
-        call_count = 0
-        def side_effect_read(size=-1):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise http.client.IncompleteRead(b'{"ok": true}', 100)
-            return b''
-        mock_resp.read = side_effect_read
-        mock_resp.status = 200
-
-        mock_urlopen.return_value = mock_resp
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"data": [{"id": "1"}]}
+        mock_resp.content = b'{"data": [{"id": "1"}]}'
+        mock_get.return_value = mock_resp
 
         client = BaseClient(base_url="https://example.com", headers={})
-        # We can't easily call _request without going through the full flow,
-        # so let's test _read_body concept directly via the except handler path.
-        # Instead, we'll test the IncompleteRead except handler directly.
+        result = client._request("/test")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.data, {"data": [{"id": "1"}]})
 
-    @patch("poolsentry.client.urllib.request.urlopen")
-    def test_request_incomplete_read_except_handler_recovery(self, mock_urlopen):
-        """Test the explicit http.client.IncompleteRead except handler recovers partial data.
+    @patch("poolsentry.client.requests.Session.get")
+    def test_request_http_error_429_retries(self, mock_get):
+        """429 error triggers retry with backoff."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 429
+        mock_resp.text = "Rate limited"
+        mock_get.return_value.raise_for_status.side_effect = [
+            __import__("requests").exceptions.HTTPError(response=mock_resp),
+            None,  # Second call succeeds
+        ]
+        mock_resp2 = MagicMock()
+        mock_resp2.status_code = 200
+        mock_resp2.json.return_value = {"data": "ok"}
+        mock_resp2.content = b'{"data": "ok"}'
+        mock_get.return_value = mock_resp2
 
-        This exercises the new except http.client.IncompleteRead block in _request.
-        Mock urlopen to return a response that somehow triggers IncompleteRead
-        (e.g., server closes connection early). The except handler should recover
-        partial bytes and attempt JSON parse.
-        """
-        # Instead of fighting the mock, let's directly test the IncompleteRead
-        # handler logic that's now in _request.
-        # The handler at line 187-200:
-        # reads e.partial, decodes, attempts json.loads, returns ApiResponse.
-        partial = b'{"json": "recovered"}'
-        exc = http.client.IncompleteRead(partial, 5000)
+        client = BaseClient(base_url="https://example.com", headers={})
+        result = client._request("/test")
+        # Should eventually succeed
+        self.assertEqual(result.status_code, 200)
 
-        # Run the handler logic
-        attempt = 0  # exhausted (attempt >= max_retries - 1, max_retries=3 so attempt=2 is last)
-        backoff = 1.0
-        source = "test_source"
+    @patch("poolsentry.client.requests.Session.get")
+    def test_request_timeout(self, mock_get):
+        """Timeout raises requests.exceptions.Timeout."""
+        import requests
+        mock_get.side_effect = requests.exceptions.Timeout()
 
-        if attempt < 2:  # 2 < 2 is False, so we go to recovery
-            pass
-        # Actually attempt starts at 0, range(3) = 0,1,2. If we're here after loop,
-        # attempt = 2 (last iteration completed without success).
-        # Wait, the except is INSIDE the for loop. If IncompleteRead is raised
-        # on the last attempt (attempt=2), we fall into the except, and since
-        # attempt(2) < max_retries-1(2) is False, we go to recovery.
+        client = BaseClient(base_url="https://example.com", headers={})
+        result = client._request("/test")
+        self.assertEqual(result.status_code, 0)
+        self.assertIn("timeout", result.error.lower())
 
-        body = getattr(exc, "partial", b"").decode("utf-8", errors="replace") if exc.partial else ""
-        if body:
-            data = json.loads(body)
-        else:
-            data = {}
+    @patch("poolsentry.client.requests.Session.get")
+    def test_request_connection_error(self, mock_get):
+        """Connection error is handled."""
+        import requests
+        mock_get.side_effect = requests.exceptions.ConnectionError("Connection refused")
 
-        self.assertEqual(data, {"json": "recovered"})
+        client = BaseClient(base_url="https://example.com", headers={})
+        result = client._request("/test")
+        self.assertEqual(result.status_code, 0)
+        self.assertIn("connection", result.error.lower())
+
+    @patch("poolsentry.client.requests.Session.get")
+    def test_request_invalid_json(self, mock_get):
+        """Invalid JSON response is handled."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.side_effect = json.JSONDecodeError("Expecting value", "", 0)
+        mock_resp.content = b"not json"
+        mock_get.return_value = mock_resp
+
+        client = BaseClient(base_url="https://example.com", headers={})
+        result = client._request("/test")
+        self.assertEqual(result.status_code, 0)
+        self.assertIn("json", result.error.lower())
 
 
 class TestSourceLabels(unittest.TestCase):
