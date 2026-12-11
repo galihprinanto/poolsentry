@@ -2,6 +2,7 @@
 Adapter pattern: (1) CoinGecko Pro/Analyst -> (2) GeckoTerminal public -> (3) Demo data."""
 
 import json
+import http.client
 import time
 import urllib.error
 import urllib.request
@@ -95,7 +96,7 @@ class ApiResponse:
 
 
 class BaseClient:
-    """Base HTTP client with retry/backoff using requests."""
+    """Base HTTP client with retry/backoff using urllib.request (stdlib)."""
     
     def __init__(self, base_url: str, headers: dict, timeout: int = 30):
         self.base_url = base_url.rstrip("/")
@@ -116,8 +117,16 @@ class BaseClient:
 
         for attempt in range(max_retries):
             try:
+                # Use a request to handle potentially truncated responses robustly
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    body = resp.read().decode("utf-8")
+                    # Read in chunks to avoid IncompleteRead
+                    chunks = []
+                    while True:
+                        chunk = resp.read(8192)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    body = b"".join(chunks).decode("utf-8")
                     data = json.loads(body) if body else {}
                     return ApiResponse(
                         data=data,
@@ -125,7 +134,14 @@ class BaseClient:
                         status_code=resp.status,
                     )
             except urllib.error.HTTPError as e:
-                body = e.read().decode("utf-8") if e.fp else ""
+                # Read body robustly (e.fp.read() can also raise IncompleteRead)
+                chunks = []
+                while True:
+                    chunk = e.fp.read(8192) if e.fp else b""
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                body = b"".join(chunks).decode("utf-8") if chunks else ""
                 if e.code == 429:  # Rate limited
                     if attempt < max_retries - 1:
                         time.sleep(backoff)
@@ -168,8 +184,22 @@ class BaseClient:
                     status_code=0,
                     error=f"Invalid JSON: {e}",
                 )
+            except http.client.IncompleteRead as e:
+                # Partial bytes read; retry a few times in case server resumes
+                if attempt < max_retries - 1:
+                    time.sleep(backoff)
+                    backoff *= 2
+                    continue
+                # After retries, recover whatever partial body we have
+                body = getattr(e, "partial", b"").decode("utf-8", errors="replace") if e.partial else ""
+                return ApiResponse(
+                    data=None if not body else json.loads(body) if body else {},
+                    source=source,
+                    status_code=0,
+                    error=f"Connection error: IncompleteRead (partial {len(e.partial) if e.partial else 0} bytes, {e.expected if hasattr(e, 'expected') else '?'} expected)",
+                )
             except Exception as e:
-                # IncompleteRead or other HTTP-level errors from truncated responses
+                # Other unexpected errors
                 if attempt < max_retries - 1:
                     time.sleep(backoff)
                     backoff *= 2
@@ -199,7 +229,6 @@ class CoinGeckoClient(BaseClient):
         headers = {
             "Accept": "application/json",
             "User-Agent": "PoolSentry/0.1 (+https://github.com/long-tail/poolsentry)",
-            "Connection": "close",
         }
         if self.config.demo_mode:
             demo_key = os.getenv("CG_DEMO_API_KEY", "").strip()
@@ -316,7 +345,6 @@ class GeckoTerminalClient(BaseClient):
         headers = {
             "Accept": "application/json",
             "User-Agent": "PoolSentry/0.1 (+https://github.com/long-tail/poolsentry)",
-            "Connection": "close",
         }
         super().__init__(self.config.geckoterminal_api_base, headers)
 
