@@ -50,10 +50,15 @@ export POOLSENTRY_DEMO=1
 
 ## How to Run
 
+### 0. Install
+
+```bash
+pip install -r requirements.txt
+```
+
 ### 1. Unit tests
 
 ```bash
-cd ~/workspace/long-tail/poolsentry
 python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
@@ -63,7 +68,6 @@ diuji dengan metrik sintetis.
 ### 2. Web UI (lokal)
 
 ```bash
-cd ~/workspace/long-tail/poolsentry
 python3 -m poolsentry.web
 # lalu buka http://127.0.0.1:8417
 ```
@@ -92,7 +96,6 @@ Fitur UI:
 ### 3. CLI
 
 ```bash
-cd ~/workspace/long-tail/poolsentry
 
 # Scout trending pool + verdict
 python3 -m poolsentry.cli scout --source trending
@@ -122,11 +125,8 @@ export $(grep -v '^#' .env | xargs)   # atau sumber manual
 `COINGECKO_API_KEY` dibaca langsung dari environment; **tidak pernah**
 disimpan di kode, commit, atau dikirim keluar. `.env` masuk `.gitignore`.
 
-Key Analyst disimpan **hanya** di `~/.coingecko/analyst-key` (mode 600).
-Untuk uji:
-```bash
-export COINGECKO_API_KEY="$(cat ~/.coingecko/analyst-key)"
-```
+Set `COINGECKO_API_KEY` in your shell environment or a local `.env`
+file (git-ignored). Never commit a real key.
 
 ---
 
@@ -301,7 +301,6 @@ atau dihapus — hanya ditambahkan.
 - **Tidak ada API key palsu** yang disajikan sebagai asli; bila key tidak
   ada, sistem beralih ke demo data berlabel, bukan mengarang key.
 - **Data contoh selalu berlabel DEMO DATA** di UI, CLI, JSON, dan log.
-- Git lokal saja — tidak push, tidak repo remote.
 - `.env`, `__pycache__/`, `node_modules/`, dan file log tidak masuk commit.
 
 ---
@@ -313,5 +312,4 @@ atau dihapus — hanya ditambahkan.
 - [x] Stage 3 — adapter CoinGecko Pro → GeckoTerminal → DEMO DATA + label kejujuran
 - [x] Fase 2 — polish UI (filter verdict + sort + label holder/security jujur),
   screenshot live, video demo, 22/22 unit test hijau
-- [ ] Stage 4 — lapis agen LLM (narasi due-diligence di atas evidence bundle)
-- [ ] Stage 5 — polish demo (ringkasan, grafik, export, video)
+- [ ] Submission — repo GitHub publik, tautan video demo publik, submit Superteam Earn
