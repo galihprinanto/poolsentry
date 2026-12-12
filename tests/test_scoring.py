@@ -2,7 +2,7 @@
 
 import unittest
 from datetime import datetime, timezone, timedelta
-from poolsentry.scoring import ScoringEngine
+from poolsentry.scoring import ScoringEngine, extract_base_token, holders_top10_pct
 from poolsentry.config import Config
 
 class TestScoringEngine(unittest.TestCase):
@@ -107,6 +107,41 @@ class TestScoringEngine(unittest.TestCase):
         res = engine.evaluate(pool, info)
         # Should be GO since baseline is healthy
         self.assertEqual(res.verdict, "GO")
+
+    def test_live_list_shape_token_info(self):
+        """Live CoinGecko pool-info shape: data is a list, base token first."""
+        info = {"data": [
+            {"id": "solana_X", "type": "token", "attributes": {
+                "name": "Beat", "symbol": "BEAT",
+                "mint_authority": "no", "freeze_authority": "no",
+                "gt_score": 68.3,
+                "holders": {"count": 4416,
+                            "distribution_percentage": {"top_10": "22.1699"}},
+                "twitter_handle": "beat", "websites": ["https://example.com"],
+            }},
+            {"id": "solana_So111", "type": "token", "attributes": {"symbol": "SOL"}},
+        ]}
+        bt = extract_base_token(info)
+        self.assertEqual(bt["symbol"], "BEAT")
+        self.assertAlmostEqual(holders_top10_pct(bt), 22.1699)
+        res = self.engine.evaluate(self._make_pool(), info)
+        self.assertNotIn("RED_FLAG_MINT_AUTHORITY", res.flags)
+        self.assertNotIn("RED_FLAG_HOLDER_CONCENTRATION", res.flags)
+
+    def test_live_list_shape_active_mint_blocks(self):
+        info = {"data": [{"attributes": {
+            "mint_authority": "yes", "freeze_authority": "no",
+            "holders": {"distribution_percentage": {"top_10": "85.0"}},
+        }}]}
+        res = self.engine.evaluate(self._make_pool(), info)
+        self.assertEqual(res.verdict, "BLOCK")
+        self.assertIn("RED_FLAG_MINT_AUTHORITY", res.flags)
+        self.assertIn("RED_FLAG_HOLDER_CONCENTRATION", res.flags)
+
+    def test_missing_token_info_is_empty_not_crash(self):
+        self.assertEqual(extract_base_token(None), {})
+        self.assertEqual(extract_base_token({"data": []}), {})
+        self.assertIsNone(holders_top10_pct({}))
 
 if __name__ == "__main__":
     unittest.main()

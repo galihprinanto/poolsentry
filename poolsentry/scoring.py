@@ -14,6 +14,48 @@ class ScoreResult:
     breakdown: Dict[str, Any] = field(default_factory=dict)
     reasons: List[str] = field(default_factory=list)
 
+
+def extract_base_token(token_info):
+    """Return base-token attributes from a pool token-info payload.
+
+    Live CoinGecko Onchain shape: {"data": [{"attributes": {...}}, ...]}
+    (base token first, quote token second). Legacy/demo shape:
+    {"data": {"attributes": {"base_token": {...}}}}. Returns {} when the
+    payload carries no token info — callers must label that honestly.
+    """
+    if not isinstance(token_info, dict):
+        return {}
+    data = token_info.get("data")
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict) and isinstance(item.get("attributes"), dict):
+                return item["attributes"]
+        return {}
+    if isinstance(data, dict):
+        attrs = data.get("attributes")
+        if isinstance(attrs, dict):
+            bt = attrs.get("base_token")
+            if isinstance(bt, dict):
+                return bt
+            return attrs
+    return {}
+
+
+def holders_top10_pct(base_token):
+    """Top-10 holder % from either payload shape, or None if not provided."""
+    holders = base_token.get("holders") if isinstance(base_token, dict) else None
+    if not isinstance(holders, dict):
+        return None
+    val = holders.get("top_10_pct")
+    if val is None:
+        dist = holders.get("distribution_percentage")
+        if isinstance(dist, dict):
+            val = dist.get("top_10")
+    try:
+        return float(val) if val is not None else None
+    except (TypeError, ValueError):
+        return None
+
 class ScoringEngine:
     """Evaluates pool metrics against risk rules."""
 
@@ -34,9 +76,7 @@ class ScoringEngine:
         hard_block = False
         
         # Mint/Freeze Authority
-        base_token = {}
-        if token_info:
-            base_token = token_info.get("data", {}).get("attributes", {}).get("base_token", {})
+        base_token = extract_base_token(token_info)
         
         mint_auth = base_token.get("mint_authority")
         freeze_auth = base_token.get("freeze_authority")
@@ -63,8 +103,7 @@ class ScoringEngine:
             hard_block = True
 
         # Holder concentration (if available)
-        holders = base_token.get("holders", {})
-        top_10_pct = holders.get("top_10_pct")
+        top_10_pct = holders_top10_pct(base_token)
         if top_10_pct is not None:
             if top_10_pct > self.config.holder_conc_red_pct:
                 flags.append("RED_FLAG_HOLDER_CONCENTRATION")
@@ -170,9 +209,9 @@ class ScoringEngine:
         risk_score += (gt_score_norm * self.config.w_gt_score) / 100
 
         # H. Metadata (Weight 5)
-        socials = base_token.get("socials", {})
-        has_twitter = bool(socials.get("twitter"))
-        has_website = bool(socials.get("website"))
+        socials = base_token.get("socials") or {}
+        has_twitter = bool(socials.get("twitter") or base_token.get("twitter_handle"))
+        has_website = bool(socials.get("website") or base_token.get("websites"))
         meta_score = 0
         if not (has_twitter or has_website):
             meta_score = 100

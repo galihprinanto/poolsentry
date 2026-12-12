@@ -8,6 +8,20 @@ berbasis data **CoinGecko Onchain API** (data GeckoTerminal). Dibuat untuk
 > Solana liquidity pools. It scouts pools, builds a per-factor risk memo, and
 > logs every decision. **No trading, no funds, no wallet signing.**
 
+## Demo
+
+Video demo (≤3 menit): `docs/poolsentry-demo.mp4` di repo ini
+(tautan publik menyusul saat submission).
+
+![Pool list with verdicts, filter counts and liquidity sort — live CoinGecko Pro data](docs/screenshots/pools.png)
+
+![Due-diligence memo: holder & security fields with honest labels](docs/screenshots/memo.png)
+
+![Append-only decision log](docs/screenshots/decision-log.png)
+
+Screenshots taken from the live UI on 2026-12-12 with CoinGecko Pro data
+(source badge visible in each frame).
+
 ---
 
 ## ⚠️ DEMO DATA WARNING
@@ -64,6 +78,16 @@ Fitur UI:
 - Atribusi **"Data by CoinGecko"** di footer.
 - Banner **DEMO DATA** mencolok bila mode demo aktif.
 - Badge **source pill** di toolbar: "CoinGecko Pro API (live)" / "GeckoTerminal public API (live)" / "DEMO DATA".
+- **Filter verdict** All / GO / CAUTION / BLOCK dengan jumlah pool per verdict
+  (client-side), dan **sort** dengan klik header Liquidity / Volume 24h /
+  Age / Score (klik lagi untuk membalik arah; panah menunjukkan arah aktif).
+- **Deep-link** untuk demo: `?source=trending|new`, `?filter=GO|CAUTION|BLOCK`,
+  `?sort=liquidity|volume|age|score`, `?memo=<pool address>` (memo langsung
+  terbuka). Contoh: `http://127.0.0.1:8417/?source=new&filter=BLOCK&sort=score`
+- Memo menampilkan holder/security apa adanya dari sumber (mint/freeze
+  authority, GT score, top-10 holders %, jumlah holder, developer holding,
+  honeypot check); field yang tidak disediakan sumber dilabeli
+  **"not provided by source"** — tidak pernah dikarang.
 
 ### 3. CLI
 
@@ -287,5 +311,7 @@ atau dihapus — hanya ditambahkan.
 - [x] Stage 1 — rencana + riset endpoint (`docs/`)
 - [x] Stage 2 — scaffold: client, scoring, CLI, web UI, decision log, tests, README
 - [x] Stage 3 — adapter CoinGecko Pro → GeckoTerminal → DEMO DATA + label kejujuran
+- [x] Fase 2 — polish UI (filter verdict + sort + label holder/security jujur),
+  screenshot live, video demo, 22/22 unit test hijau
 - [ ] Stage 4 — lapis agen LLM (narasi due-diligence di atas evidence bundle)
 - [ ] Stage 5 — polish demo (ringkasan, grafik, export, video)

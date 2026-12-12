@@ -80,6 +80,12 @@
   .pill.live-pro { color: var(--green); border-color: var(--green); }
   .pill.live-gt { color: var(--accent); border-color: var(--accent); }
   .pill.demo { color: var(--demo); border-color: var(--demo); }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+  .toolbar button .count { color: var(--muted); font-size: 11px; margin-left: 5px; }
+  .toolbar button.active .count { color: var(--accent); }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--text); }
+  th .arrow { color: var(--accent); font-size: 10px; margin-left: 4px; }
 </style>
 </head>
 <body>
@@ -97,6 +103,11 @@
   <div class="toolbar">
     <button id="btn-trending" class="active" onclick="loadPools('trending')">Trending pools</button>
     <button id="btn-new" onclick="loadPools('new')">New pools</button>
+    <span class="sep"></span>
+    <button id="filter-all" class="active" onclick="setFilter('')">All<span class="count" id="count-all"></span></button>
+    <button id="filter-go" onclick="setFilter('GO')">GO<span class="count" id="count-go"></span></button>
+    <button id="filter-caution" onclick="setFilter('CAUTION')">CAUTION<span class="count" id="count-caution"></span></button>
+    <button id="filter-block" onclick="setFilter('BLOCK')">BLOCK<span class="count" id="count-block"></span></button>
     <span class="pill" id="network-pill">network: solana</span>
     <span class="pill" id="source-pill">source: …</span>
   </div>
@@ -107,11 +118,11 @@
       <thead>
         <tr>
           <th>Pool</th>
-          <th class="num">Liquidity (USD)</th>
-          <th class="num">Volume 24h (USD)</th>
-          <th class="num">Age</th>
+          <th class="num sortable" id="th-liquidity" onclick="toggleSort('liquidity')">Liquidity (USD)<span class="arrow" id="arrow-liquidity"></span></th>
+          <th class="num sortable" id="th-volume" onclick="toggleSort('volume')">Volume 24h (USD)<span class="arrow" id="arrow-volume"></span></th>
+          <th class="num sortable" id="th-age" onclick="toggleSort('age')">Age<span class="arrow" id="arrow-age"></span></th>
           <th class="num">Δ 24h</th>
-          <th class="num">Score</th>
+          <th class="num sortable" id="th-score" onclick="toggleSort('score')">Score<span class="arrow" id="arrow-score"></span></th>
           <th>Verdict</th>
         </tr>
       </thead>
@@ -130,7 +141,7 @@
     <h2>Decision log <span class="pill">append-only · local</span></h2>
     <table>
       <thead>
-        <tr><th>Time (UTC)</th><th>Pool</th><th class="num">Score</th><th>Verdict</th><th>Notes</th><th>Source</th></tr>
+        <tr><th>Time (UTC)</th><th>Pool</th><th class="num sortable" id="th-score" onclick="toggleSort('score')">Score<span class="arrow" id="arrow-score"></span></th><th>Verdict</th><th>Notes</th><th>Source</th></tr>
       </thead>
       <tbody id="log-tbody">
         <tr><td colspan="6" class="muted">No entries yet.</td></tr>
@@ -154,12 +165,14 @@ const SOURCE_LABELS = {
   "live_geckoterminal": "GeckoTerminal public API (live)",
   "demo": "DEMO DATA",
 };
+const SOURCE_PILL_CLASS = { "live_pro": "live-pro", "live_geckoterminal": "live-gt", "demo": "demo" };
 
-const SOURCE_PILL_CLASS = {
-  "live_pro": "live-pro",
-  "live_geckoterminal": "live-gt",
-  "demo": "demo",
-};
+// --- UI state: pools are kept as data and re-rendered on filter/sort ---
+let allPools = [];
+let currentFilter = "";            // "" | "GO" | "CAUTION" | "BLOCK"
+let sortKey = null;                // null = API order
+let sortDesc = true;
+const SORT_PROPS = { liquidity: "liquidity_usd", volume: "volume_usd", score: "score" };
 
 function fmtUsd(v) {
   if (v == null || isNaN(v)) return "—";
@@ -179,13 +192,86 @@ function ageHours(iso) {
   return Math.round(h / 24) + "d";
 }
 
+function setFilter(val) {
+  currentFilter = val;
+  for (const [id, v] of [["filter-all",""],["filter-go","GO"],["filter-caution","CAUTION"],["filter-block","BLOCK"]]) {
+    $(id).classList.toggle("active", v === val);
+  }
+  renderPools();
+}
+
+function toggleSort(key) {
+  if (sortKey === key) { sortDesc = !sortDesc; }
+  else { sortKey = key; sortDesc = true; }
+  renderPools();
+}
+
+function renderPools() {
+  // verdict counts on the filter buttons
+  const counts = { "": allPools.length, GO: 0, CAUTION: 0, BLOCK: 0 };
+  for (const p of allPools) if (counts[p.verdict] !== undefined) counts[p.verdict]++;
+  $("count-all").textContent = counts[""];
+  $("count-go").textContent = counts.GO;
+  $("count-caution").textContent = counts.CAUTION;
+  $("count-block").textContent = counts.BLOCK;
+
+  // sort arrows
+  for (const key of ["liquidity", "volume", "age", "score"]) {
+    $("arrow-" + key).textContent = sortKey === key ? (sortDesc ? "▼" : "▲") : "";
+  }
+
+  let rows = currentFilter ? allPools.filter(p => p.verdict === currentFilter) : allPools.slice();
+  if (sortKey) {
+    const dir = sortDesc ? -1 : 1;
+    rows.sort((a, b) => {
+      let av, bv;
+      if (sortKey === "age") {  // age = now - created_at; desc = oldest first
+        av = a.created_at ? Date.now() - new Date(a.created_at).getTime() : null;
+        bv = b.created_at ? Date.now() - new Date(b.created_at).getTime() : null;
+      } else {
+        av = a[SORT_PROPS[sortKey]]; bv = b[SORT_PROPS[sortKey]];
+      }
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (av - bv) * dir;
+    });
+  }
+
+  const tb = $("pools-tbody");
+  if (!rows.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="muted">No pools match this filter.</td></tr>';
+    return;
+  }
+  tb.innerHTML = rows.map((p) =>
+    '<tr class="pool-row" onclick="openMemo(\'' + p.address + '\')">' +
+    '<td><strong>' + (p.name || "Unknown") + '</strong><br><span class="mono muted">' + String(p.address || "").slice(0, 12) + "…</span></td>" +
+    '<td class="num">' + fmtUsd(p.liquidity_usd) + '</td>' +
+    '<td class="num">' + fmtUsd(p.volume_usd) + '</td>' +
+    '<td class="num">' + ageHours(p.created_at) + '</td>' +
+    '<td class="num">' + (p.price_change_h24 != null ? p.price_change_h24.toFixed(1) + "%" : "—") + '</td>' +
+    '<td class="num"><span class="score-bar"><i style="width:' + p.score + '%;background:' + scoreColor(p.score) + '"></i></span>' + p.score + '</td>' +
+    '<td><span class="badge ' + verdictClass[p.verdict] + '">' + p.verdict + '</span></td>' +
+    '</tr>'
+  ).join("");
+}
+
 async function init() {
   try {
     const h = await (await fetch("/api/health")).json();
     if (h.mode === "demo") $("demo-banner").style.display = "block";
     $("network-pill").textContent = "network: " + h.network;
   } catch (e) {}
-  loadPools("trending");
+  // Deep-link params: ?source=trending|new &filter=GO|CAUTION|BLOCK
+  //                   &sort=liquidity|volume|age|score &memo=<pool address>
+  const q = new URLSearchParams(window.location.search);
+  const source = q.get("source") === "new" ? "new" : "trending";
+  await loadPools(source);
+  const f = (q.get("filter") || "").toUpperCase();
+  if (["GO", "CAUTION", "BLOCK"].includes(f)) setFilter(f);
+  const s = q.get("sort");
+  if (["liquidity", "volume", "age", "score"].includes(s)) { sortKey = s; sortDesc = true; renderPools(); }
+  if (q.get("memo")) openMemo(q.get("memo"));
   loadLog();
 }
 
@@ -197,11 +283,9 @@ async function loadPools(source) {
   try {
     const data = await (await fetch("/api/pools?source=" + source)).json();
     const srcKey = data.source || "unknown";
-    const srcLabel = SOURCE_LABELS[srcKey] || srcKey;
-    const pillClass = SOURCE_PILL_CLASS[srcKey] || "";
     const pillEl = $("source-pill");
-    pillEl.textContent = "source: " + srcLabel;
-    pillEl.className = "pill " + pillClass;
+    pillEl.textContent = "source: " + (SOURCE_LABELS[srcKey] || srcKey);
+    pillEl.className = "pill " + (SOURCE_PILL_CLASS[srcKey] || "");
     if (data.error) {
       tb.innerHTML = '<tr><td colspan="7" class="flag">API error: ' + data.error + '</td></tr>';
       return;
@@ -210,20 +294,23 @@ async function loadPools(source) {
       tb.innerHTML = '<tr><td colspan="7" class="muted">No pools returned.</td></tr>';
       return;
     }
-    tb.innerHTML = data.pools.map((p) =>
-      '<tr class="pool-row" onclick="openMemo(\'' + p.address + '\')">' +
-      '<td><strong>' + (p.name || "Unknown") + '</strong><br><span class="mono muted">' + String(p.address || "").slice(0, 12) + "…</span></td>" +
-      '<td class="num">' + fmtUsd(p.liquidity_usd) + '</td>' +
-      '<td class="num">' + fmtUsd(p.volume_usd) + '</td>' +
-      '<td class="num">' + ageHours(p.created_at) + '</td>' +
-      '<td class="num">' + (p.price_change_h24 != null ? p.price_change_h24.toFixed(1) + "%" : "—") + '</td>' +
-      '<td class="num"><span class="score-bar"><i style="width:' + p.score + '%;background:' + scoreColor(p.score) + '"></i></span>' + p.score + '</td>' +
-      '<td><span class="badge ' + verdictClass[p.verdict] + '">' + p.verdict + '</span></td>' +
-      '</tr>'
-    ).join("");
+    allPools = data.pools;
+    renderPools();
   } catch (e) {
     tb.innerHTML = '<tr><td colspan="7" class="flag">Failed to load pools: ' + e + '</td></tr>';
   }
+}
+
+// Honest labels: "none (revoked)" only when the source explicitly says so;
+// a missing field is labelled "not provided by source", never guessed.
+function authorityLabel(v) {
+  if (v === "no" || v === false) return "none (revoked)";
+  if (v === "yes" || v === true) return "present";
+  if (v != null && v !== "") return v;
+  return "not provided by source";
+}
+function providedOr(v, suffix) {
+  return v != null ? v + (suffix || "") : "not provided by source";
 }
 
 async function openMemo(address) {
@@ -239,8 +326,12 @@ async function openMemo(address) {
     const ts = d.token_security || {};
     const rows = Object.entries(d.breakdown || {}).map(([k, v]) => {
       const label = v.score >= 67 ? '<span class="flag">HIGH</span>' : (v.score >= 34 ? '<span class="muted" style="color:var(--yellow)">MED</span>' : '<span style="color:var(--green)">LOW</span>');
-      return '<div><dt>' + k + '</dt><dd>' + label + ' <span class="muted">— ' +
-        JSON.stringify(v.value !== undefined ? v.value : v) + '</span></dd></div>';
+      let shown;
+      if (typeof v.value === "number") shown = Math.abs(v.value) >= 100 ? v.value.toLocaleString(undefined, {maximumFractionDigits: 0}) : v.value.toFixed(2);
+      else if (k === "buy_sell") shown = v.buys + " buys / " + v.sells + " sells (24h)";
+      else if (k === "metadata") shown = "twitter: " + (v.twitter ? "yes" : "no") + ", website: " + (v.website ? "yes" : "no");
+      else shown = JSON.stringify(v.value !== undefined ? v.value : v);
+      return '<div><dt>' + k + '</dt><dd>' + label + ' <span class="muted">— ' + shown + '</span></dd></div>';
     }).join("");
     const srcKey = d.source || "unknown";
     const srcLabel = SOURCE_LABELS[srcKey] || srcKey;
@@ -250,11 +341,19 @@ async function openMemo(address) {
       '<dt>Address</dt><dd class="mono">' + (p.address || "") + '</dd>' +
       '<dt>Verdict</dt><dd><span class="badge ' + verdictClass[d.verdict] + '">' + d.verdict + '</span> <span class="muted">score ' + d.score + '/100</span></dd>' +
       '<dt>Source</dt><dd>' + srcLabel + (srcKey === "demo" ? ' <span class="flag">(DEMO DATA)</span>' : '') + '</dd>' +
-      '<dt>Data</dt><dd>' + (d.data_by || "") + '</dd>' +
-      '<dt>Token</dt><dd>' + (ts.name || "?") + ' (' + (ts.symbol || "?") + ') · GT score: ' + (ts.gt_score != null ? ts.gt_score : "—") + '</dd>' +
-      '<dt>Mint authority</dt><dd>' + (ts.mint_authority || "unknown") + '</dd>' +
-      '<dt>Freeze authority</dt><dd>' + (ts.freeze_authority || "unknown") + '</dd>' +
-      '<dt>Top-10 holders</dt><dd>' + (ts.holders_top10_pct != null ? ts.holders_top10_pct + "%" : "—") + '</dd>' +
+      '<dt>Liquidity</dt><dd>' + fmtUsd(p.liquidity_usd) + '</dd>' +
+      '<dt>Volume 24h</dt><dd>' + fmtUsd(p.volume_usd) + '</dd>' +
+      '</div>' +
+      '<h2 style="margin-top:14px">Token holder &amp; security</h2>' +
+      '<div class="kv">' +
+      '<dt>Token</dt><dd>' + (ts.name || "not provided by source") + (ts.symbol ? ' (' + ts.symbol + ')' : '') + '</dd>' +
+      '<dt>GT score</dt><dd>' + providedOr(ts.gt_score != null ? Number(ts.gt_score).toFixed(1) : null) + '</dd>' +
+      '<dt>Mint authority</dt><dd>' + authorityLabel(ts.mint_authority) + '</dd>' +
+      '<dt>Freeze authority</dt><dd>' + authorityLabel(ts.freeze_authority) + '</dd>' +
+      '<dt>Top-10 holders</dt><dd>' + providedOr(ts.holders_top10_pct != null ? Number(ts.holders_top10_pct).toFixed(1) : null, "%") + '</dd>' +
+      '<dt>Holders</dt><dd>' + providedOr(ts.holders_count != null ? Number(ts.holders_count).toLocaleString() : null) + '</dd>' +
+      '<dt>Developer holding</dt><dd>' + providedOr(ts.developer_holding_pct != null ? Number(ts.developer_holding_pct).toFixed(2) : null, "%") + '</dd>' +
+      '<dt>Honeypot check</dt><dd>' + providedOr(ts.is_honeypot) + '</dd>' +
       '</div>' +
       (d.flags && d.flags.length ? '<p class="flag">Flags: ' + d.flags.join(', ') + '</p>' : '') +
       '<h2 style="margin-top:14px">Risk factor breakdown</h2>' +

@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .config import CONFIG
 from .client import PoolSentryClient
-from .scoring import ScoringEngine
+from .scoring import ScoringEngine, extract_base_token, holders_top10_pct
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "web", "static")
 
@@ -123,16 +123,17 @@ def _api_pool(address: str):
     out["reasons"] = res.reasons
 
     # Token security (from pool info / demo info)
-    base_token = {}
-    if info_data:
-        base_token = info_data.get("data", {}).get("attributes", {}).get("base_token", {})
+    base_token = extract_base_token(info_data)
     out["token_security"] = {
         "name": base_token.get("name"),
         "symbol": base_token.get("symbol"),
         "mint_authority": base_token.get("mint_authority"),
         "freeze_authority": base_token.get("freeze_authority"),
         "gt_score": base_token.get("gt_score"),
-        "holders_top10_pct": base_token.get("holders", {}).get("top_10_pct"),
+        "holders_top10_pct": holders_top10_pct(base_token),
+        "holders_count": (base_token.get("holders") or {}).get("count"),
+        "developer_holding_pct": base_token.get("developer_holding_percentage"),
+        "is_honeypot": base_token.get("is_honeypot"),
         "socials": base_token.get("socials", {}),
     }
     return out
